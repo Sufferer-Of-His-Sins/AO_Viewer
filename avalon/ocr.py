@@ -1,6 +1,7 @@
 from avalon.libs import *
-from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor
+from PIL import ImageStat
+
+os.environ["OMP_THREAD_LIMIT"] = "1"
 
 
 def _find_tesseract():
@@ -79,21 +80,19 @@ def capture_around_mouse(width=450, height=90):
 
 _OCR_FIX = str.maketrans({"0": "O", "1": "I", "|": "I", "5": "S", "8": "B"})
 _WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-"
+_TARGET_H = 60
 
 
 def _prepare(img):
     img = img.convert("L")
-    if img.height < 70:
-        factor = min(3, -(-70 // max(img.height, 1)))
-        img = img.resize((img.width * factor, img.height * factor), Image.Resampling.LANCZOS)
-    elif img.height > 160:
-        k = 100 / img.height
-        img = img.resize((max(1, int(img.width * k)), 100), Image.Resampling.LANCZOS)
+    k = _TARGET_H / max(img.height, 1)
+    if k > 1.1 or k < 0.9:
+        size = (max(1, int(img.width * k)), _TARGET_H)
+        img = img.resize(size, Image.Resampling.LANCZOS)
     img = ImageOps.autocontrast(img)
-    img = ImageEnhance.Contrast(img).enhance(2.0)
-    img = ImageEnhance.Sharpness(img).enhance(2.0)
-    img = ImageOps.expand(img, border=20, fill=img.getpixel((0, 0)))
-    return img
+    if ImageStat.Stat(img).mean[0] < 128:
+        img = ImageOps.invert(img)
+    return ImageOps.expand(img, border=12, fill=255)
 
 
 def _clean_piece(text):
@@ -103,7 +102,7 @@ def _clean_piece(text):
 
 def _read_one(job):
     pic, psm, use_wl = job
-    config = f"--oem 3 --psm {psm}"
+    config = f"--oem 1 --psm {psm}"
     if use_wl:
         config += f" -c tessedit_char_whitelist={_WHITELIST}"
     try:
@@ -126,24 +125,21 @@ def _read_one(job):
 
 def _read_variants(img, accept=None):
     base = _prepare(img)
-    inv = ImageOps.invert(base)
-    binary = base.point(lambda p: 255 if p > 128 else 0)
-    inv_binary = ImageOps.invert(binary)
+    flipped = ImageOps.invert(base)
+    binary = base.point(lambda p: 255 if p > 140 else 0)
 
-    stages = [
-        [(base, 7, True), (inv, 7, True)],
-        [(binary, 7, True), (inv_binary, 7, True)],
-        [(base, 6, True), (base, 7, False)],
+    jobs = [
+        (base, 7, True),
+        (flipped, 7, True),
+        (binary, 7, True),
+        (base, 6, False),
     ]
 
     found = []
-    for jobs in stages:
-        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-            results = list(pool.map(_read_one, jobs))
-        for items in results:
-            for item in items:
-                if item not in found:
-                    found.append(item)
+    for job in jobs:
+        for item in _read_one(job):
+            if item not in found:
+                found.append(item)
         if accept and found and accept(found):
             break
     return found
