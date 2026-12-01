@@ -137,29 +137,30 @@ class AvalonMapViewer(ctk.CTk):
         self.on_search()
         self.left.set_status(f"Clipboard: {text}")
 
-    def _do_ocr_region(self, img):
-        try:
-            from avalon.ocr import recognize_candidates
-            from avalon.maps_store import rank_matches
+        def _do_ocr_region(self, img):
+            try:
+                from avalon.ocr import recognize_candidates
+                from avalon.maps_store import rank_matches
 
+                variants = recognize_candidates(img,
+                    accept=lambda v: best_match(self.maps_data, v) is not None,
+                )
 
-            variants = recognize_candidates(img)
-            print("[ocr] variants:", variants)
-            if not variants:
-                self.after(0, lambda: self.left.set_status(self.tr.t("ocr_not_found")))
-                return
+                if not variants:
+                    self.after(0, lambda: self.left.set_status(self.tr.t("ocr_not_found")))
+                    return
 
-            found = best_match(self.maps_data, variants)
-            if found:
-                name = found["name"]
-                self.after(0, lambda n=name: self.select_map(n))
-            else:
-                ranked = rank_matches(self.maps_data, variants)[:3]
-                hints = " / ".join(f"{m['name']} ({r:.2f})" for r, m in ranked)
-                msg = f"{self.tr.t('ocr_not_found')}: {variants[0]}\n{hints}"
+                found = best_match(self.maps_data, variants)
+                if found:
+                    name = found["name"]
+                    self.after(0, lambda n=name: self.select_map(n))
+                else:
+                    ranked = rank_matches(self.maps_data, variants)[:3]
+                    hints = " / ".join(f"{m['name']} ({r:.2f})" for r, m in ranked)
+                    msg = f"{self.tr.t('ocr_not_found')}: {variants[0]}\n{hints}"
+                    self.after(0, lambda m=msg: self.left.set_status(m))
+            except Exception as e:
+                msg = f"OCR error: {e}"
                 self.after(0, lambda m=msg: self.left.set_status(m))
-        except Exception as e:
-            msg = f"OCR error: {e}"
-            self.after(0, lambda m=msg: self.left.set_status(m))
-        finally:
-            self.ocr_running = False
+            finally:
+                self.ocr_running = False

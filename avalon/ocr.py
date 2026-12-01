@@ -1,4 +1,6 @@
 from avalon.libs import *
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 
 
 def _find_tesseract():
@@ -81,13 +83,15 @@ _WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-"
 
 def _prepare(img):
     img = img.convert("L")
-    if img.height < 100:
-        factor = min(4, max(2, 100 // max(img.height, 1)))
+    if img.height < 70:
+        factor = min(3, -(-70 // max(img.height, 1)))
         img = img.resize((img.width * factor, img.height * factor), Image.Resampling.LANCZOS)
+    elif img.height > 160:
+        k = 100 / img.height
+        img = img.resize((max(1, int(img.width * k)), 100), Image.Resampling.LANCZOS)
     img = ImageOps.autocontrast(img)
     img = ImageEnhance.Contrast(img).enhance(2.0)
     img = ImageEnhance.Sharpness(img).enhance(2.0)
-    # рамка по цвету фона, чтобы текст не касался края
     img = ImageOps.expand(img, border=20, fill=img.getpixel((0, 0)))
     return img
 
@@ -97,40 +101,51 @@ def _clean_piece(text):
     return "".join(ch for ch in text if ch.isalpha() or ch == "-").strip("-")
 
 
-def _read_variants(img):
-    base = _prepare(img)
-    binary = base.point(lambda p: 255 if p > 128 else 0)
-    pictures = [base, ImageOps.invert(base), binary, ImageOps.invert(binary)]
+def _read_one(job):
+    pic, psm, use_wl = job
+    config = f"--oem 3 --psm {psm}"
+    if use_wl:
+        config += f" -c tessedit_char_whitelist={_WHITELIST}"
+    try:
+        raw = pytesseract.image_to_string(pic, config=config)
+    except pytesseract.TesseractNotFoundError:
+        raise
+    except Exception:
+        return []
 
-    jobs = []
-    for pic in pictures:
-        jobs.append((pic, 7, True))
-        jobs.append((pic, 6, True))
-    jobs.append((base, 7, False))
+    parts = []
+    for line in raw.replace("\r", "\n").split("\n"):
+        piece = _clean_piece(line)
+        if len(piece) >= 4:
+            parts.append(piece)
+    if not parts:
+        return []
+    joined = _clean_piece("".join(parts))
+    return [item for item in parts + [joined] if len(item) >= 6]
+
+
+def _read_variants(img, accept=None):
+    base = _prepare(img)
+    inv = ImageOps.invert(base)
+    binary = base.point(lambda p: 255 if p > 128 else 0)
+    inv_binary = ImageOps.invert(binary)
+
+    stages = [
+        [(base, 7, True), (inv, 7, True)],
+        [(binary, 7, True), (inv_binary, 7, True)],
+        [(base, 6, True), (base, 7, False)],
+    ]
 
     found = []
-    for pic, psm, use_wl in jobs:
-        config = f"--oem 3 --psm {psm}"
-        if use_wl:
-            config += f" -c tessedit_char_whitelist={_WHITELIST}"
-        try:
-            raw = pytesseract.image_to_string(pic, config=config)
-        except pytesseract.TesseractNotFoundError:
-            raise
-        except Exception:
-            continue
-
-        parts = []
-        for line in raw.replace("\r", "\n").split("\n"):
-            piece = _clean_piece(line)
-            if len(piece) >= 4:
-                parts.append(piece)
-        if not parts:
-            continue
-        joined = _clean_piece("".join(parts))
-        for item in parts + [joined]:
-            if len(item) >= 6 and item not in found:
-                found.append(item)
+    for jobs in stages:
+        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+            results = list(pool.map(_read_one, jobs))
+        for items in results:
+            for item in items:
+                if item not in found:
+                    found.append(item)
+        if accept and found and accept(found):
+            break
     return found
 
 
@@ -139,8 +154,8 @@ def recognize(img):
     return variants[0] if variants else ""
 
 
-def recognize_candidates(img):
-    return _read_variants(img)
+def recognize_candidates(img, accept=None):
+    return _read_variants(img, accept)
 
 
 def read_name_near_cursor():
