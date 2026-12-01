@@ -49,7 +49,10 @@ class AvalonMapViewer(ctk.CTk):
         )
         self.info.grid(row=0, column=2, sticky="nsew")
 
-        bind_ocr_hotkey(self.trigger_ocr_region)
+        if not check_tesseract():
+            self.left.set_status("Tesseract не найден!")
+
+        bind_ocr_hotkey(lambda: self.after(0, self.trigger_ocr_region))
         self.after(100, lambda: self.left.search_entry.focus())
 
     def on_search(self, event=None):
@@ -137,8 +140,11 @@ class AvalonMapViewer(ctk.CTk):
     def _do_ocr_region(self, img):
         try:
             from avalon.ocr import recognize_candidates
+            from avalon.maps_store import rank_matches
+
 
             variants = recognize_candidates(img)
+            print("[ocr] variants:", variants)
             if not variants:
                 self.after(0, lambda: self.left.set_status(self.tr.t("ocr_not_found")))
                 return
@@ -148,7 +154,9 @@ class AvalonMapViewer(ctk.CTk):
                 name = found["name"]
                 self.after(0, lambda n=name: self.select_map(n))
             else:
-                msg = f"{self.tr.t('ocr_not_found')} ({variants[0]})"
+                ranked = rank_matches(self.maps_data, variants)[:3]
+                hints = " / ".join(f"{m['name']} ({r:.2f})" for r, m in ranked)
+                msg = f"{self.tr.t('ocr_not_found')}: {variants[0]}\n{hints}"
                 self.after(0, lambda m=msg: self.left.set_status(m))
         except Exception as e:
             msg = f"OCR error: {e}"

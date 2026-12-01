@@ -50,10 +50,14 @@ def grab_region(master):
     top.attributes("-topmost", True)
     top.geometry(f"{sw}x{sh}+{ox}+{oy}")
     top.configure(cursor="crosshair", bg="black")
-    top.update_idletasks()
-
-    disp_w = max(top.winfo_width(), 1)
-    disp_h = max(top.winfo_height(), 1)
+    
+    
+    top.update()
+    disp_w = top.winfo_width()
+    disp_h = top.winfo_height()
+    if disp_w < 100 or disp_h < 100:
+        disp_w, disp_h = sw, sh
+        
     view = shot.resize((disp_w, disp_h), Image.Resampling.BILINEAR)
     view = ImageEnhance.Brightness(view).enhance(0.55)
     photo = ImageTk.PhotoImage(view)

@@ -14,6 +14,7 @@ import queue
 from difflib import SequenceMatcher
 from PIL import Image, ImageEnhance, ImageGrab, ImageOps, ImageDraw, ImageTk
 from tkinter import PhotoImage
+from pathlib import Path
 
 from avalon.i18n import Translator
 from avalon.paths import ASSETS_DIR, BASE_DIR, DATA_DIR, LOCALES_DIR, MAPS_DIR

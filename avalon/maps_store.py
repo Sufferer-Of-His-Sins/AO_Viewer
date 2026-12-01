@@ -44,13 +44,11 @@ def _letters(text: str) -> str:
     return "".join(ch for ch in text.lower() if ch.isalpha())
 
 
-def best_match(maps: list, ocr_text):
+def rank_matches(maps, ocr_text):
     if isinstance(ocr_text, str):
         candidates = [ocr_text]
     else:
         candidates = [item for item in ocr_text if item]
-    if not candidates:
-        return None
 
     names = [(m, _letters(m["name"])) for m in maps]
     scores = {}
@@ -61,22 +59,25 @@ def best_match(maps: list, ocr_text):
         for m, name in names:
             if not name:
                 continue
-            if query == name:
-                return m
-            ratio = SequenceMatcher(None, query, name).ratio()
+            ratio = 1.0 if query == name else SequenceMatcher(None, query, name).ratio()
             prev = scores.get(m["name"])
             if prev is None or ratio > prev[0]:
                 scores[m["name"]] = (ratio, m)
+    return sorted(scores.values(), key=lambda item: -item[0])
 
-    if not scores:
+
+def best_match(maps, ocr_text):
+    ranked = rank_matches(maps, ocr_text)
+    if not ranked:
         return None
-
-    ranked = sorted(scores.values(), key=lambda item: -item[0])
     best_ratio, best_map = ranked[0]
     second = ranked[1][0] if len(ranked) > 1 else 0.0
-    if best_ratio < 0.88:
+
+    if best_ratio >= 0.97:
+        return best_map
+    if best_ratio < 0.75:
         return None
-    if second >= 0.84 and best_ratio - second < 0.045:
+    if best_ratio - second < 0.03:
         return None
     return best_map
 
